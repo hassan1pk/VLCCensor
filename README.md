@@ -190,9 +190,9 @@ decoding:
 **Preferences ▸ (Show settings: All) ▸ Input/Codecs ▸
 Hardware-accelerated decoding → Disable**, or set `avcodec-hw=none`.
 
-`deploy.ps1` sets `avcodec-hw=none` by default so blur works out of the box.
-If you want HW decoding (lower CPU usage, useful for 4K), remove or change that
-setting — blackout will still work, only blur is affected.
+`deploy.ps1` does **not** touch the `avcodec-hw` setting, so your existing
+hardware decoding preference is preserved. Blackout always works. To also get
+blur, disable hardware decoding manually as described above.
 
 ---
 

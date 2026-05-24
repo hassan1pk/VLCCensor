@@ -68,7 +68,6 @@ if (-not $NoConfig) {
         'video-filter' = 'censor_video'
         'audio-filter' = 'censor_audio'
         'sub-source'   = 'censor_overlay'
-        'avcodec-hw'   = 'none'
     }
 
     if (-not (Test-Path $rcDir)) { New-Item -ItemType Directory -Path $rcDir | Out-Null }
