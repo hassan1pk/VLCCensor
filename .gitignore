@@ -12,9 +12,11 @@ build/vlc-3.0.23/
 build/vlc64/
 build/vlc64x/
 
-# Generated import libraries
-build/lib/
-build/lib64/
+# Import library intermediates (the .dll.a files are tracked; these are not)
+build/lib/*.dll
+build/lib/*.def
+build/lib64/*.dll
+build/lib64/*.def
 
 # Install staging directories
 build/install/

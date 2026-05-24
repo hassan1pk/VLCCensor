@@ -74,6 +74,54 @@ powershell -ExecutionPolicy Bypass -File install.ps1   # 32-bit DLL + cache only
 then enable the options yourself (below). To (re)build first: `./build.sh`
 (32-bit) or `./build64.sh` (64-bit), in Git Bash from the project root.
 
+## Building from source
+
+### Requirements
+
+| Tool | Purpose | How to get |
+|------|---------|------------|
+| **Git for Windows** | Provides Git Bash to run `build.sh` / `build64.sh` | [git-scm.com](https://git-scm.com/download/win) |
+| **PowerShell** | Runs `deploy.ps1` / `install.ps1` | Built into Windows — nothing to install |
+
+That's it. Everything else is bundled in the repository:
+
+- **Compiler (32-bit):** MinGW-w64 i686 gcc 16 at `build/toolchain/`
+- **Compiler (64-bit):** MinGW-w64 x86_64 gcc 16 at `build/tc64/`
+- **VLC plugin headers:** VLC 3.0.23 `include/` tree at `build/vlc-3.0.23/`
+- **Import libraries:** pre-generated `libvlccore.dll.a` at `build/lib/` (32-bit) and `build/lib64/` (64-bit)
+
+No system MinGW, MSVC, or VLC SDK installation is required.
+
+### Compile
+
+Open Git Bash in the project root and run:
+
+```bash
+./build.sh      # 32-bit → build/x86/libcensor_plugin.dll
+./build64.sh    # 64-bit → build/x64/libcensor_plugin.dll
+```
+
+Then install with `deploy.ps1` or `install.ps1` as described above.
+
+### Updating an existing installation
+
+After editing the source:
+
+1. **Build** — run `./build.sh` and/or `./build64.sh` in Git Bash.
+2. **Close VLC** completely (VLC rewrites its config on exit and locks the plugin DLL while running).
+3. **Deploy** — run the same script you used to install:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy.ps1
+   ```
+   This copies the new DLL and refreshes the plugin cache. Settings in `vlcrc` are left unchanged on subsequent runs because the keys are already present.
+
+If you only want to copy the DLL without touching `vlcrc`:
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy.ps1 -NoConfig
+```
+
+---
+
 ## Enable it in VLC (only if you didn't use deploy.ps1)
 
 Open **Tools ▸ Preferences**, switch **Show settings** to **All**, then:
