@@ -18,6 +18,7 @@
 
 #include <vlc_common.h>
 #include <vlc_variables.h>
+#include <vlc_subpicture.h>
 
 /* vlc_fixups.h (which defines the gettext shims) is not pulled in for
  * out-of-tree builds; we don't translate, so make N_()/_() identities. */
@@ -70,6 +71,7 @@ typedef struct
     _Atomic unsigned  current_flags;    /* published by control, read by filters */
     _Atomic int       toggle;           /* hotkey override: -1 follow config,
                                            0 forced off, 1 forced on */
+    _Atomic bool      hw_active;        /* true when video filter sees HW frames */
 } censor_state_t;
 
 static censor_state_t g_state =
@@ -82,6 +84,7 @@ static censor_state_t g_state =
     .key           = NULL,
     .current_flags = 0,
     .toggle        = -1,
+    .hw_active     = false,
 };
 
 /* Resolve whether censoring is currently enabled: a hotkey override wins over
@@ -191,10 +194,18 @@ static picture_t *VideoFilter(filter_t *p_filter, picture_t *p_pic)
     VLC_UNUSED(p_filter);
     unsigned flags = censor_now();
 
-    if (flags & CENSOR_FLAG_VBO)
-        blackout_picture(p_pic);
-    else if (flags & CENSOR_FLAG_VBL)
-        pixelate_picture(p_pic);
+    /* HW-decoded frames have no CPU pixels (null pointer or zero planes).
+     * The overlay sub source handles VBO and VBL fallback in that case. */
+    bool hw = (p_pic->i_planes < 1 || p_pic->p[0].p_pixels == NULL);
+    atomic_store(&g_state.hw_active, hw);
+
+    if (!hw)
+    {
+        if (flags & CENSOR_FLAG_VBO)
+            blackout_picture(p_pic);
+        else if (flags & CENSOR_FLAG_VBL)
+            pixelate_picture(p_pic);
+    }
 
     return p_pic;   /* modified in place (or untouched) */
 }
@@ -521,6 +532,111 @@ static void CloseControl(vlc_object_t *obj)
 }
 
 /*****************************************************************************
+ * Overlay sub source : full-frame black subpicture composited over the video.
+ *
+ * Fires when VBO is active (always), or when VBL is active but HW decoding
+ * prevents the video filter from touching pixels (VBL falls back to blackout).
+ * Because subpictures are composited by VLC's display layer after HW decode,
+ * this works regardless of avcodec-hw setting.
+ *****************************************************************************/
+typedef struct
+{
+    picture_t *p_black;   /* cached solid-black YUVA frame, NULL until first use */
+    int        i_width;
+    int        i_height;
+} overlay_sys_t;
+
+static subpicture_t *OverlayGet(filter_t *p_filter, mtime_t date)
+{
+    overlay_sys_t *p_sys  = (overlay_sys_t *)p_filter->p_sys;
+    unsigned       flags  = censor_now();
+
+    bool want = (flags & CENSOR_FLAG_VBO) ||
+                ((flags & CENSOR_FLAG_VBL) && atomic_load(&g_state.hw_active));
+    if (!want)
+        return NULL;
+
+    /* determine frame dimensions (prefer fmt_out, fall back to fmt_in) */
+    int w = (int)p_filter->fmt_out.video.i_width;
+    int h = (int)p_filter->fmt_out.video.i_height;
+    if (w <= 0) w = (int)p_filter->fmt_in.video.i_width;
+    if (h <= 0) h = (int)p_filter->fmt_in.video.i_height;
+    if (w <= 0) w = 1920;
+    if (h <= 0) h = 1080;
+
+    /* (re)allocate the cached black picture if dimensions changed */
+    if (!p_sys->p_black || p_sys->i_width != w || p_sys->i_height != h)
+    {
+        if (p_sys->p_black) { picture_Release(p_sys->p_black); p_sys->p_black = NULL; }
+
+        video_format_t fmt;
+        video_format_Init(&fmt, VLC_CODEC_YUVA);
+        fmt.i_width = fmt.i_visible_width  = (unsigned)w;
+        fmt.i_height = fmt.i_visible_height = (unsigned)h;
+        fmt.i_sar_num = fmt.i_sar_den = 1;
+
+        p_sys->p_black = picture_NewFromFormat(&fmt);
+        if (p_sys->p_black)
+        {
+            /* Y=16 (black), U/V=128 (neutral chroma), A=255 (fully opaque) */
+            const uint8_t fill[4] = { 16, 128, 128, 255 };
+            for (int i = 0; i < 4; i++)
+                memset(p_sys->p_black->p[i].p_pixels, fill[i],
+                       (size_t)p_sys->p_black->p[i].i_pitch *
+                       p_sys->p_black->p[i].i_lines);
+        }
+        p_sys->i_width  = w;
+        p_sys->i_height = h;
+    }
+
+    if (!p_sys->p_black)
+        return NULL;
+
+    subpicture_t *p_sub = filter_NewSubpicture(p_filter);
+    if (!p_sub) return NULL;
+
+    p_sub->i_start    = date;
+    p_sub->i_stop     = date + 80000;   /* 80 ms > poll interval, avoids flicker */
+    p_sub->b_ephemer = true;
+    p_sub->i_original_picture_width  = w;
+    p_sub->i_original_picture_height = h;
+
+    subpicture_region_t *p_region = subpicture_region_New(&p_sys->p_black->format);
+    if (!p_region) { subpicture_Delete(p_sub); return NULL; }
+
+    /* replace the region's auto-allocated picture with a held ref to our cache */
+    picture_Release(p_region->p_picture);
+    p_region->p_picture = picture_Hold(p_sys->p_black);
+
+    p_region->i_x     = 0;
+    p_region->i_y     = 0;
+    p_region->i_align = SUBPICTURE_ALIGN_TOP | SUBPICTURE_ALIGN_LEFT;
+
+    p_sub->p_region = p_region;
+    return p_sub;
+}
+
+static int OpenOverlay(vlc_object_t *obj)
+{
+    filter_t      *p_filter = (filter_t *)obj;
+    overlay_sys_t *p_sys    = calloc(1, sizeof(*p_sys));
+    if (!p_sys) return VLC_ENOMEM;
+
+    p_filter->p_sys        = (filter_sys_t *)p_sys;
+    p_filter->pf_sub_source = OverlayGet;
+    msg_Info(p_filter, "censor overlay active");
+    return VLC_SUCCESS;
+}
+
+static void CloseOverlay(vlc_object_t *obj)
+{
+    filter_t      *p_filter = (filter_t *)obj;
+    overlay_sys_t *p_sys    = (overlay_sys_t *)p_filter->p_sys;
+    if (p_sys->p_black) picture_Release(p_sys->p_black);
+    free(p_sys);
+}
+
+/*****************************************************************************
  * Module descriptor
  *****************************************************************************/
 #define ENABLED_TEXT  N_("Enable censoring")
@@ -572,4 +688,11 @@ vlc_module_begin()
         set_capability("interface", 0)
         set_callbacks(OpenControl, CloseControl)
         add_shortcut("censor_control")
+
+    add_submodule()
+        set_category(CAT_VIDEO)
+        set_subcategory(SUBCAT_VIDEO_SUBPIC)
+        set_capability("sub source", 0)
+        set_callbacks(OpenOverlay, CloseOverlay)
+        add_shortcut("censor_overlay")
 vlc_module_end()

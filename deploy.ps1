@@ -67,6 +67,7 @@ if (-not $NoConfig) {
         'extraintf'    = 'censor_control'
         'video-filter' = 'censor_video'
         'audio-filter' = 'censor_audio'
+        'sub-source'   = 'censor_overlay'
         'avcodec-hw'   = 'none'
     }
 

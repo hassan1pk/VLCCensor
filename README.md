@@ -82,8 +82,11 @@ Open **Tools ▸ Preferences**, switch **Show settings** to **All**, then:
   `censor_control` (this is what reads/parses the `.censor` file).
 - **Video ▸ Filters** → tick the **Censor** video filter.
 - **Audio ▸ Filters** → tick the **Censor** audio filter.
-- **Input/Codecs ▸ Hardware-accelerated decoding → Disable** (required for the
-  *video* effects — see the section below).
+- **Video ▸ Subtitles/OSD ▸ Sub-picture sources** → add `censor_overlay`
+  (enables blackout with hardware decoding; VBL falls back to blackout when HW
+  decode is active).
+- **Input/Codecs ▸ Hardware-accelerated decoding → Disable** (only required
+  for the *blur/pixelate* effect — blackout works either way via the overlay).
 
 Restart VLC. From then on, censoring is automatic for any media that has a
 matching `.censor` file.
@@ -125,22 +128,23 @@ command-line switches:
 
 ---
 
-## Important: disable hardware decoding
+## Hardware decoding and video effects
 
-**Video censoring requires software decoding.** With hardware-accelerated
-decoding (VLC's default, `avcodec-hw=any`), decoded frames are opaque GPU
-surfaces, so the video filter has nothing on the CPU to blur/blackout — the
-picture comes through untouched. (Audio mute is unaffected, since audio is
-always processed on the CPU. If you see *audio muting but no video change*,
-this is the cause.)
+The plugin includes a **`censor_overlay`** sub-picture module that composites a
+solid black frame on top of the video at VLC's display layer — after hardware
+decoding — so **blackout (`VBO`) works regardless of the `avcodec-hw` setting**.
 
-Fix it once: **Preferences ▸ (Show settings: All) ▸ Input/Codecs ▸
-Hardware-accelerated decoding → Disable**, or set `avcodec-hw=none`
-(command line: `--avcodec-hw=none`).
+**Blur/pixelate (`VBL`) still requires software decoding.** With hardware
+decoding enabled, `VBL` automatically falls back to blackout (same visual
+protection, just not blurred). If you need the pixelate effect, disable HW
+decoding:
 
-Tradeoff: software decoding uses more CPU. Fine for 720p/1080p on a modern
-machine; noticeable for heavy 4K. Set `avcodec-hw` back to `any` when you want
-hardware decoding for normal (uncensored) viewing.
+**Preferences ▸ (Show settings: All) ▸ Input/Codecs ▸
+Hardware-accelerated decoding → Disable**, or set `avcodec-hw=none`.
+
+`deploy.ps1` sets `avcodec-hw=none` by default so blur works out of the box.
+If you want HW decoding (lower CPU usage, useful for 4K), remove or change that
+setting — blackout will still work, only blur is affected.
 
 ---
 
