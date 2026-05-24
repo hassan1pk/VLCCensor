@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 $vlc = 'C:\Program Files (x86)\VideoLAN\VLC'
-$src = Join-Path $PSScriptRoot 'build\libcensor_plugin.dll'
+$src = Join-Path $PSScriptRoot 'build\x86\libcensor_plugin.dll'
 
 if (-not (Test-Path $src)) { throw "Plugin not built yet: $src (run build.sh first)" }
 if (-not (Test-Path $vlc)) { throw "VLC not found at $vlc" }

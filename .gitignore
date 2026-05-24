@@ -1,6 +1,6 @@
 # Build outputs
-build/libcensor_plugin.dll
-build/libcensor_plugin_x64.dll
+build/x86/
+build/x64/
 
 # Bundled toolchains (large, re-downloadable)
 build/toolchain/

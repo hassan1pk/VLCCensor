@@ -54,8 +54,8 @@ Notes:
 ## Install
 
 Two prebuilt DLLs ship in `build/`:
-- `libcensor_plugin.dll` — for **32-bit** VLC (`Program Files (x86)`)
-- `libcensor_plugin_x64.dll` — for **64-bit** VLC (`Program Files`)
+- `build/x86/libcensor_plugin.dll` — for **32-bit** VLC (`Program Files (x86)`)
+- `build/x64/libcensor_plugin.dll` — for **64-bit** VLC (`Program Files`)
 
 ### One-step (recommended)
 `deploy.ps1` auto-detects your VLC's architecture, installs the matching DLL

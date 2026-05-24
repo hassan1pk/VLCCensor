@@ -20,8 +20,8 @@ $ErrorActionPreference = 'Stop'
 # --- locate VLC + choose the matching DLL -----------------------------------
 function Find-Vlc {
     $cands = @(
-        @{ Dir = 'C:\Program Files\VideoLAN\VLC';       Dll = 'libcensor_plugin_x64.dll'; Arch = '64-bit' },
-        @{ Dir = 'C:\Program Files (x86)\VideoLAN\VLC'; Dll = 'libcensor_plugin.dll';     Arch = '32-bit' }
+        @{ Dir = 'C:\Program Files\VideoLAN\VLC';       Dll = 'x64\libcensor_plugin.dll'; Arch = '64-bit' },
+        @{ Dir = 'C:\Program Files (x86)\VideoLAN\VLC'; Dll = 'x86\libcensor_plugin.dll'; Arch = '32-bit' }
     )
     foreach ($c in $cands) {
         if (Test-Path (Join-Path $c.Dir 'vlc.exe')) { return $c }
