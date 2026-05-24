@@ -1,0 +1,40 @@
+# Build outputs
+build/libcensor_plugin.dll
+build/libcensor_plugin_x64.dll
+
+# Bundled toolchains (large, re-downloadable)
+build/toolchain/
+build/tc64/
+build/toolchain64/
+
+# VLC headers and extracted VLC trees (re-downloadable)
+build/vlc-3.0.23/
+build/vlc64/
+build/vlc64x/
+
+# Generated import libraries
+build/lib/
+build/lib64/
+
+# Install staging directories
+build/install/
+build/install64/
+
+# Downloaded archives
+build/*.zip
+build/*.tar.gz
+build/*.7z
+build/*.exe
+
+# Test binaries and generated media
+test/*.exe
+test/*.yuv
+test/*.pcm
+test/*.y4m
+test/*.wav
+test/clip.censor
+
+# Windows
+Thumbs.db
+desktop.ini
+*.user

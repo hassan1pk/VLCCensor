@@ -1,0 +1,194 @@
+# VLC Censor Plugin
+
+A native VLC 3.0.x plugin that **blurs/blacks out video and mutes audio** over
+time ranges you specify in a sidecar `.censor` file (SRT-style). Think of it as
+"subtitles, but for censoring".
+
+Built and verified against **VLC 3.0.23, 32-bit** on Windows.
+
+---
+
+## The `.censor` file format
+
+Same block structure as an `.srt` subtitle file. Each block has an optional
+index line, a timing line, then one flag per line:
+
+```
+1
+00:00:39,789 --> 00:00:42,124
+VBL
+AM
+
+2
+00:00:42,167 --> 00:00:45,127
+VBO
+AM
+
+3
+00:00:45,920 --> 00:00:48,422
+AM
+```
+
+Flags (one or more per block):
+
+| Flag  | Effect                         |
+|-------|--------------------------------|
+| `VBL` | **V**ideo **bl**ur (pixelate)  |
+| `VBO` | **V**ideo **b**lack**o**ut     |
+| `AM`  | **A**udio **m**ute             |
+
+Notes:
+- The index line is optional; blocks may also be separated by blank lines only.
+- Times accept `HH:MM:SS,mmm` or `HH:MM:SS.mmm`. A UTF-8 BOM is tolerated.
+- If both `VBO` and `VBL` are present in the same window, blackout wins.
+- Unknown flag lines are ignored; malformed blocks are skipped (logged).
+
+### How the file is found
+1. If the **Censor file** option is set, that file is used.
+2. Otherwise a file next to the media with the same name and a `.censor`
+   extension is loaded automatically (e.g. `Movie.mkv` → `Movie.censor`).
+3. If neither exists, nothing is censored.
+
+---
+
+## Install
+
+Two prebuilt DLLs ship in `build/`:
+- `libcensor_plugin.dll` — for **32-bit** VLC (`Program Files (x86)`)
+- `libcensor_plugin_x64.dll` — for **64-bit** VLC (`Program Files`)
+
+### One-step (recommended)
+`deploy.ps1` auto-detects your VLC's architecture, installs the matching DLL
+(refreshing the plugin cache), **and** writes the four required options into
+your per-user `vlcrc`. Close VLC first, then:
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy.ps1
+```
+It edits `vlcrc` as you (the current user) and elevates only for the DLL copy.
+Use `-NoConfig` to install the DLL but leave settings alone.
+
+### Manual
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1   # 32-bit DLL + cache only
+```
+then enable the options yourself (below). To (re)build first: `./build.sh`
+(32-bit) or `./build64.sh` (64-bit), in Git Bash from the project root.
+
+## Enable it in VLC (only if you didn't use deploy.ps1)
+
+Open **Tools ▸ Preferences**, switch **Show settings** to **All**, then:
+
+- **Interface ▸ Main interfaces** → in *Extra interface modules* add
+  `censor_control` (this is what reads/parses the `.censor` file).
+- **Video ▸ Filters** → tick the **Censor** video filter.
+- **Audio ▸ Filters** → tick the **Censor** audio filter.
+- **Input/Codecs ▸ Hardware-accelerated decoding → Disable** (required for the
+  *video* effects — see the section below).
+
+Restart VLC. From then on, censoring is automatic for any media that has a
+matching `.censor` file.
+
+> **Compatibility:** the DLLs are pinned to the VLC **3.0.x** ABI. They work on
+> any 3.0.x of the matching architecture, but not on VLC 4.x/2.x (rebuild
+> needed — see "Rebuilding for a different VLC").
+
+> You can also run it ad-hoc from the command line without changing settings:
+> ```
+> vlc --extraintf=censor_control --video-filter=censor_video \
+>     --audio-filter=censor_audio "Movie.mkv"
+> ```
+
+---
+
+## Options
+
+Found under the video filter's settings in Preferences (All), or as
+command-line switches:
+
+| Setting          | Switch                  | Default | Meaning |
+|------------------|-------------------------|---------|---------|
+| Enable censoring | `--censor-enabled`      | on      | Master on/off. Turn off to pass everything through. |
+| Censor file      | `--censor-file=<path>`  | (auto)  | Explicit `.censor` path (has a **Browse** button in Preferences). Empty = auto-detect by filename. |
+| Edge guard (ms)  | `--censor-guard-ms=N`   | 250     | Expands every window by N ms on each side so nothing leaks at boundaries. |
+| Timeline offset  | `--censor-offset-ms=N`  | 0       | Shift all windows by N ms (positive = later). For media whose timestamps don't start at 0. |
+| Toggle hotkey    | `--censor-hotkey=<key>` | Ctrl+Shift+x | Key that turns censoring on/off **during playback**. |
+
+### Turning it off
+- **Live, during playback:** press the toggle hotkey (default **Ctrl+Shift+X**)
+  — flips censoring on/off instantly. The override lasts until VLC restarts,
+  after which the master switch's saved value applies again. (Key events reach
+  the plugin when a video window is focused.)
+- Quick/persistent: untick the master **Enable censoring** option
+  (or `--no-censor-enabled`).
+- Fully: untick the video/audio filters and remove `censor_control` from the
+  extra interface modules.
+
+---
+
+## Important: disable hardware decoding
+
+**Video censoring requires software decoding.** With hardware-accelerated
+decoding (VLC's default, `avcodec-hw=any`), decoded frames are opaque GPU
+surfaces, so the video filter has nothing on the CPU to blur/blackout — the
+picture comes through untouched. (Audio mute is unaffected, since audio is
+always processed on the CPU. If you see *audio muting but no video change*,
+this is the cause.)
+
+Fix it once: **Preferences ▸ (Show settings: All) ▸ Input/Codecs ▸
+Hardware-accelerated decoding → Disable**, or set `avcodec-hw=none`
+(command line: `--avcodec-hw=none`).
+
+Tradeoff: software decoding uses more CPU. Fine for 720p/1080p on a modern
+machine; noticeable for heavy 4K. Set `avcodec-hw` back to `any` when you want
+hardware decoding for normal (uncensored) viewing.
+
+---
+
+## How it works (design notes)
+
+A VLC video filter only ever sees a frame's *display deadline* (the `mdate()`
+clock), never the media's stream timestamp, so per-frame timestamp matching
+isn't possible. Instead:
+
+- **`censor_control`** (interface module) polls the input's real playback
+  position every 40 ms, evaluates the `.censor` schedule (± the edge guard),
+  and publishes the currently-active flags.
+- **`censor_video`** / **`censor_audio`** (filters) read those flags on every
+  frame/audio block and apply blackout / pixelate / mute.
+
+This makes timing robust across seeking and pausing. Because detection is
+polled, effects switch within ~40 ms plus the edge guard — the guard is biased
+so censoring turns **on slightly early and off slightly late** (never leaks).
+
+The three modules ship in one DLL (`libcensor_plugin.dll`) and share a small
+mutex-guarded global state.
+
+---
+
+## Project layout
+
+```
+src/censor.c        the three modules + shared state
+src/censor_parse.c  the .censor parser (no VLC deps; unit-tested)
+src/censor_parse.h
+build.sh            compile the 32-bit DLL with the bundled toolchain
+build64.sh          compile the 64-bit DLL
+install.ps1         install 32-bit DLL into VLC (+ cache refresh), self-elevating
+deploy.ps1          one-step: auto-detect arch, install DLL + write vlcrc settings
+Makefile            alternative build (needs make + a unix-y shell)
+test/               self-contained verification harness (see test/README)
+build/toolchain/    bundled 32-bit MinGW-w64 (gcc 16, i686, msvcrt)
+build/tc64/         bundled 64-bit MinGW-w64 (gcc 16, x86_64, msvcrt)
+build/vlc-3.0.23/   VLC plugin headers (source tree, include/ only)
+build/lib/          generated 32-bit libvlccore import library
+build/lib64/        generated 64-bit libvlccore import library
+```
+
+## Rebuilding for a different VLC
+
+This plugin is pinned to the VLC 3.0.x ABI (export symbol `vlc_entry__3_0_0f`)
+and 32-bit. For a different VLC build you must match: the headers
+(`build/vlc-3.0.23/include` from the matching source tag), the architecture
+(use an `x86_64` toolchain for 64-bit VLC), and regenerate
+`build/lib/libvlccore.dll.a` from that VLC's `libvlccore.dll`
+(`gendef libvlccore.dll && dlltool -d libvlccore.def -l libvlccore.dll.a -D libvlccore.dll`).
