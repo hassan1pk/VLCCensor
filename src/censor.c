@@ -120,9 +120,7 @@ static void blackout_picture(picture_t *pic)
         else
             fill = 0;                     /* RGB / packed: zero is black */
 
-        for (int y = 0; y < p->i_visible_lines; y++)
-            memset(p->p_pixels + (size_t)y * p->i_pitch, fill,
-                   p->i_visible_pitch);
+        memset(p->p_pixels, fill, (size_t)p->i_pitch * p->i_lines);
     }
 }
 
@@ -556,22 +554,40 @@ static subpicture_t *OverlayGet(filter_t *p_filter, mtime_t date)
     if (!want)
         return NULL;
 
-    /* determine frame dimensions (prefer fmt_out, fall back to fmt_in) */
-    int w = (int)p_filter->fmt_out.video.i_width;
-    int h = (int)p_filter->fmt_out.video.i_height;
-    if (w <= 0) w = (int)p_filter->fmt_in.video.i_width;
-    if (h <= 0) h = (int)p_filter->fmt_in.video.i_height;
-    if (w <= 0) w = 1920;
-    if (h <= 0) h = 1080;
+    /* Determine video height from fmt (prefer fmt_out, fall back to fmt_in). */
+    const video_format_t *vfmt = (p_filter->fmt_out.video.i_visible_height > 0)
+                                 ? &p_filter->fmt_out.video
+                                 : &p_filter->fmt_in.video;
+
+    unsigned vis_h = vfmt->i_visible_height ? vfmt->i_visible_height : vfmt->i_height;
+    if (!vis_h) vis_h = 1080;
+    int h = (int)vis_h;
+
+    /* Picture width: use a fixed 3840 regardless of the video's coded width.
+     *
+     * VLC's sub-source compositor may render the region picture at its native
+     * pixel dimensions without stretching it to fill the coordinate space.
+     * When the output surface (display window, HW back-buffer) is wider than
+     * the video's coded width — e.g. an ultrawide monitor, a HW decoder that
+     * pads to a 2048-pixel stride, or a window wider than the video DAR —
+     * a picture sized to the video width leaves the right edge uncovered.
+     *
+     * 3840 px covers HD (1920), QHD (2560), ultrawide HD (3440), and 4K (3840).
+     * i_original_picture_width is set to the same value so the coordinate space
+     * is consistent with the picture; VLC scales i_x/i_y by display/3840 and
+     * the picture either scales with it (if the compositor does stretch) or
+     * clips at the display edge (if it renders native) — both give full coverage
+     * for any display up to 3840 px wide. */
+    const int pic_w = 3840;
 
     /* (re)allocate the cached black picture if dimensions changed */
-    if (!p_sys->p_black || p_sys->i_width != w || p_sys->i_height != h)
+    if (!p_sys->p_black || p_sys->i_width != pic_w || p_sys->i_height != h)
     {
         if (p_sys->p_black) { picture_Release(p_sys->p_black); p_sys->p_black = NULL; }
 
         video_format_t fmt;
         video_format_Init(&fmt, VLC_CODEC_YUVA);
-        fmt.i_width = fmt.i_visible_width  = (unsigned)w;
+        fmt.i_width = fmt.i_visible_width  = (unsigned)pic_w;
         fmt.i_height = fmt.i_visible_height = (unsigned)h;
         fmt.i_sar_num = fmt.i_sar_den = 1;
 
@@ -585,7 +601,7 @@ static subpicture_t *OverlayGet(filter_t *p_filter, mtime_t date)
                        (size_t)p_sys->p_black->p[i].i_pitch *
                        p_sys->p_black->p[i].i_lines);
         }
-        p_sys->i_width  = w;
+        p_sys->i_width  = pic_w;
         p_sys->i_height = h;
     }
 
@@ -598,7 +614,7 @@ static subpicture_t *OverlayGet(filter_t *p_filter, mtime_t date)
     p_sub->i_start    = date;
     p_sub->i_stop     = date + 80000;   /* 80 ms > poll interval, avoids flicker */
     p_sub->b_ephemer = true;
-    p_sub->i_original_picture_width  = w;
+    p_sub->i_original_picture_width  = pic_w;
     p_sub->i_original_picture_height = h;
 
     subpicture_region_t *p_region = subpicture_region_New(&p_sys->p_black->format);
